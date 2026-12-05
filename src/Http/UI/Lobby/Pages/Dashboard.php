@@ -7,15 +7,22 @@ namespace Rimba\Foundation\Http\UI\Lobby\Pages;
 use BackedEnum;
 use Filament\Auth\MultiFactor\Contracts\MultiFactorAuthenticationProvider;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Pages\Dashboard as BaseDashboard;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Wizard;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\HtmlString;
+use Illuminate\Validation\ValidationException;
 use Rimba\Who\Components\WebCam;
 use Rimba\Who\Models\UserAuth;
+use RuntimeException;
 
 class Dashboard extends BaseDashboard
 {
@@ -36,31 +43,13 @@ class Dashboard extends BaseDashboard
     public function mount(): void
     {
         $user = auth()->user();
-
-        $userAuth = UserAuth::firstOrCreate(
-            [
-                'user_id' => $user->id,
-            ],
-            [
-                'auth_provider' => 'local',
-                'auth_identifier' => $user->email,
-            ],
-        );
-
-        $attributes = $userAuth->photo ?? [];
-
-        $faceDescriptor = $userAuth->face_descriptor ?? [];
+        $userAuth = $this->userAuth();
 
         $this->form->fill([
-            'fullname' => data_get($attributes, 'fullname', $user->name),
-            'phone' => data_get($attributes, 'phone'),
-            'address' => data_get($attributes, 'address'),
-            'emergency_contact' => data_get($attributes, 'emergency_contact'),
-            'preferred_language' => data_get($attributes, 'preferred_language'),
-            'personal_email' => data_get($attributes, 'personal_email'),
-
-            // always a string
-            'photo' => data_get($faceDescriptor, 'photo_path'),
+            ...Arr::only($userAuth->attributes ?? [], ['phone', 'address', 'emergency_contact', 'preferred_language']),
+            'fullname' => $user->name,
+            'personal_email' => $user->email,
+            'photo' => $userAuth->face_descriptor ? $this->photoPath() : null,
         ]);
     }
 
@@ -71,19 +60,20 @@ class Dashboard extends BaseDashboard
                 Wizard::make([
                     Wizard\Step::make('Profile')
                         ->schema([
-                            TextInput::make('fullname')->required(),
+                            TextInput::make('fullname')->disabled()->dehydrated(false),
                             TextInput::make('phone')->tel()->required(),
                             Textarea::make('address')->rows(3),
                             TextInput::make('emergency_contact'),
                             TextInput::make('preferred_language'),
-                            TextInput::make('personal_email')->email(),
-                        ]),
-
+                            TextInput::make('personal_email')->email()->disabled()->dehydrated(false),
+                        ])
+                        ->afterValidation(fn () => $this->saveProfile()),
                     Wizard\Step::make('Photo')
                         ->schema([
-                            WebCam::make('photo')->label('Profile Photo')->required(),
-                        ]),
-
+                            WebCam::make('photo')->label('Profile Photo')->descriptorStatePath('data.face_descriptor')->required(),
+                            Hidden::make('face_descriptor'),
+                        ])
+                        ->afterValidation(fn () => $this->savePhoto()),
                     Wizard\Step::make('Recovery TOTP')
                         ->schema([
                             Section::make('Recovery Authenticator')
@@ -98,38 +88,106 @@ class Dashboard extends BaseDashboard
                                         ->all()
                                 ),
                         ]),
-                ]),
+                ])->submitAction(new HtmlString('<button type="submit" class="fi-btn fi-color-primary">Complete setup</button>')),
             ])
             ->statePath('data');
     }
 
     public function finish(): void
     {
-        $state = $this->form->getState();
+        $this->form->getState();
+        $this->saveProfile();
+        $this->savePhoto();
 
+        $userAuth = $this->userAuth()->fresh();
+        if (! $userAuth->hasTotp()) {
+            Notification::make()
+                ->title('Set up your recovery authenticator before completing setup.')
+                ->danger()
+                ->send();
+            throw ValidationException::withMessages([
+                'data.app' => 'Set up your recovery authenticator before completing setup.',
+            ]);
+        }
+
+        $userAuth->markSetupCompleted();
+        $this->redirect(filament()->getUrl());
+    }
+
+    protected function saveProfile(): void
+    {
+        $userAuth = $this->userAuth();
+        $profile = Arr::only($this->data ?? [], ['phone', 'address', 'emergency_contact', 'preferred_language']);
+        $attributes = Arr::except($userAuth->attributes ?? [], ['fullname', 'personal_email']);
+        $userAuth->update(['attributes' => array_merge($attributes, $profile)]);
+    }
+
+    protected function savePhoto(): void
+    {
+        $userAuth = $this->userAuth();
+        $path = $this->photoPath();
+        $photo = $this->data['photo'] ?? null;
+
+        if ($photo === $path && $this->isValidDescriptor($userAuth->face_descriptor) && Storage::disk('public')->exists($path)) {
+            return;
+        }
+
+        $descriptor = $this->data['face_descriptor'] ?? null;
+        if (! $this->isValidDescriptor($descriptor)) {
+            throw ValidationException::withMessages(['data.photo' => 'Capture a photo with exactly one visible face.']);
+        }
+
+        if (! is_string($photo) || strlen($photo) > 2800000 || ! str_starts_with($photo, 'data:image/jpeg;base64,')) {
+            throw ValidationException::withMessages(['data.photo' => 'Capture a valid JPEG photo.']);
+        }
+
+        $image = base64_decode(substr($photo, strlen('data:image/jpeg;base64,')), true);
+        $size = $image === false ? false : @getimagesizefromstring($image);
+        if ($size === false || $size[2] !== IMAGETYPE_JPEG || $size[0] > 640 || $size[1] > 640 || strlen($image) > 2000000) {
+            throw ValidationException::withMessages(['data.photo' => 'The photo must be a JPEG no larger than 640 pixels and 2 MB.']);
+        }
+
+        if (! Storage::disk('public')->put($path, $image)) {
+            throw new RuntimeException('Unable to save the profile photo.');
+        }
+
+        $userAuth->update(['face_descriptor' => $descriptor]);
+        $this->data['photo'] = $path;
+        $this->data['face_descriptor'] = null;
+    }
+
+    protected function isValidDescriptor(mixed $descriptor): bool
+    {
+        if (! is_array($descriptor) || count($descriptor) !== 128 || ! array_is_list($descriptor)) {
+            return false;
+        }
+
+        foreach ($descriptor as $value) {
+            if ((! is_int($value) && ! is_float($value)) || ! is_finite((float) $value) || abs($value) > 2) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    protected function photoPath(): string
+    {
+        $email = auth()->user()->email;
+        if (! is_string($email) || $email === '' || strlen($email) > 240 || preg_match('/[\/\\\\\x00-\x1f\x7f]/', $email)) {
+            throw ValidationException::withMessages(['data.photo' => 'Your email cannot be used as a photo filename.']);
+        }
+
+        return 'images/user/'.$email.'.jpg';
+    }
+
+    protected function userAuth(): UserAuth
+    {
         $user = auth()->user();
-        $userAuth = UserAuth::firstOrCreate(
+
+        return UserAuth::firstOrCreate(
             ['user_id' => $user->id],
             ['auth_provider' => 'local', 'auth_identifier' => $user->email],
         );
-
-        $userAuth->update([
-            'photo' => [
-                'fullname' => $state['fullname'] ?? null,
-                'phone' => $state['phone'] ?? null,
-                'address' => $state['address'] ?? null,
-                'emergency_contact' => $state['emergency_contact'] ?? null,
-                'preferred_language' => $state['preferred_language'] ?? null,
-                'personal_email' => $state['personal_email'] ?? null,
-            ],
-            'face_descriptor' => [
-                'photo_path' => $state['photo'] ?? null,
-                'captured_at' => now()->toDateTimeString(),
-            ],
-            'setup_completed' => true, // Set to true once finished
-        ]);
-
-        // Correct redirect syntax for Filament/Livewire pages
-        redirect()->intended(filament()->getUrl());
     }
 }

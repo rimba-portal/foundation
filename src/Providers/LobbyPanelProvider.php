@@ -46,7 +46,7 @@ class LobbyPanelProvider extends PanelProvider
                 resetAction: ResetPassword::class,
             )
             ->multiFactorAuthentication([
-                AppAuthentication::make(),
+                AppAuthentication::make()->recoverable(),
             ])
             ->userMenuItems([
                 ViewUserAttributesAction::make(),
