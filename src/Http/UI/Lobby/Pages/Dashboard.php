@@ -139,7 +139,7 @@ class Dashboard extends BaseDashboard
             return;
         }
 
-        $legacyPath = $faceProfile && $faceProfile->image_url === null ? $this->legacyPhotoPath() : null;
+        $legacyPath = $faceProfile instanceof FaceProfile && $faceProfile->image_url === null ? $this->legacyPhotoPath() : null;
         $isLegacyPhoto = $legacyPath !== null && $photo === $legacyPath && $disk->exists($legacyPath);
         $descriptor = $isLegacyPhoto ? $faceProfile->face_descriptor : ($this->data['face_descriptor'] ?? null);
         if (! $this->isValidDescriptor($descriptor)) {
@@ -214,7 +214,7 @@ class Dashboard extends BaseDashboard
 
     protected function profilePhoto(?FaceProfile $profile): ?string
     {
-        if (! $profile || ! $this->isValidDescriptor($profile->face_descriptor)) {
+        if (! $profile instanceof FaceProfile || ! $this->isValidDescriptor($profile->face_descriptor)) {
             return null;
         }
 
