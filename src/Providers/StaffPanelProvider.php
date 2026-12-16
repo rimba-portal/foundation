@@ -77,13 +77,12 @@ class StaffPanelProvider extends PanelProvider
         return $panel
             ->navigationGroups([
                 NavigationGroup::make()->label('ToDo'),
-                NavigationGroup::make()->label('Accountables')->collapsed(),
+                NavigationGroup::make()->label('Accountable')->collapsed(),
                 NavigationGroup::make()->label('Catalog')->collapsed(),
                 NavigationGroup::make()->label('Knowledge')->collapsed(),
                 NavigationGroup::make()->label('Learning')->collapsed(),
                 NavigationGroup::make()->label('Escalation'),
                 NavigationGroup::make()->label('Resources')->collapsed(),
-                NavigationGroup::make()->label('Systems')->collapsed(),
             ])
             ->pages([
                 // Dashboard::class,

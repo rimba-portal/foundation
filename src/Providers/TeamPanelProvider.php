@@ -80,11 +80,11 @@ class TeamPanelProvider extends PanelProvider
 
         return $panel
             ->navigationGroups([
-                'Workflows',
+                'Workflow',
                 'Offerings',
                 'Resources',
                 'Knowledge',
-                'Staffing',
+                'Stats',
             ])
             ->pages([
                 Dashboard::class,

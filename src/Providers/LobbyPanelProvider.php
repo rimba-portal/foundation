@@ -78,10 +78,10 @@ class LobbyPanelProvider extends PanelProvider
 
         return $panel
             ->navigationGroups([
-                'Governance',
-                'Account',
-                'Transition',
-                'Emergency',
+                'Safety',
+                'Obligations',
+                'Folio',
+                'Awareness',
             ])
             ->pages([
                 // Dashboard::class,

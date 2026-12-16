@@ -63,6 +63,13 @@ class AdminPanelProvider extends PanelProvider
 
         // dd($panel);
         return $panel
+            ->navigationGroups([
+                'System',
+                'Security',
+                'Integration',
+                'Monitoring',
+                'Maintenance',
+            ])
             ->pages([
                 Dashboard::class,
             ])
