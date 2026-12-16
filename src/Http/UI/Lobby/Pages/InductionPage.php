@@ -11,11 +11,11 @@ class InductionPage extends Page
 {
     protected static string|BackedEnum|null $navigationIcon = 'bites-l-induction';
 
-    protected static ?string $navigationLabel = 'Induction';
+    protected static ?string $navigationLabel = 'Awareness';
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 4;
 
-    protected static ?string $title = 'Orientation';
+    protected static ?string $title = 'Induction';
 
     protected ?string $subheading = 'You need to be fully aware of these';
 
